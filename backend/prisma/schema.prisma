@@ -1,0 +1,231 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// ========== ENUMS ==========
+enum TipoUsuario {
+  USER
+  ADMIN
+}
+
+enum NivelRisco {
+  BAIXO
+  MEDIO
+  ALTO
+  CRITICO
+}
+
+enum StatusAlerta {
+  ATIVO
+  EXPIRADO
+  LIDO
+  IGNORADO
+}
+
+// ========== MODELOS ==========
+
+model usuario {
+  id_usuario    String     @id @default(uuid()) @db.VarChar(255)
+  nome          String     @db.VarChar(255)
+  email         String     @unique @db.VarChar(255)
+  senha         String     @db.VarChar(255)   // hash bcrypt
+  telefone      String?    @db.VarChar(20)
+  tipo_usuario  TipoUsuario @default(USER)
+  status        Boolean    @default(true)
+  ultimo_acesso DateTime?  @db.DateTime(3)
+  created_by    String?    @db.VarChar(255)
+  created_at    DateTime   @default(now()) @db.DateTime(3)
+  updated_by    String?    @db.VarChar(255)
+  updated_at    DateTime   @updatedAt @db.DateTime(3)
+
+  // Relações
+  fazendas          fazenda[]
+  alertas_config    alerta_config[]
+  alertas_disparados alerta_disparado[]
+
+
+  @@map("usuarios")
+}
+
+model fazenda {
+  id_fazenda    String   @id @default(uuid()) @db.VarChar(255)
+  nome_fazenda  String   @db.VarChar(255)
+  localizacao   String?  @db.Text
+  latitude      Decimal  @db.Decimal(10, 8)
+  longitude     Decimal  @db.Decimal(11, 8)
+  tamanho_area  Decimal? @db.Decimal(10, 2)
+  tipo_cultura  String?  @db.VarChar(255)
+  descricao     String?  @db.Text
+  status        Boolean  @default(true)
+  id_usuario    String   @db.VarChar(255)
+  created_by    String?  @db.VarChar(255)
+  created_at    DateTime @default(now()) @db.DateTime(3)
+  updated_by    String?  @db.VarChar(255)
+  updated_at    DateTime @updatedAt @db.DateTime(3)
+
+  // Relações
+  usuario               usuario                @relation(fields: [id_usuario], references: [id_usuario], onDelete: Cascade)
+  pontos_monitoramento  pontomonitoramento[]
+  alertas_config        alerta_config[]
+  alertas_disparados    alerta_disparado[]
+  relatorios_climaticos relatorioclimatico[]
+
+  @@index([id_usuario])
+  @@map("fazendas")
+}
+
+model pontomonitoramento {
+  id_ponto      String   @id @default(uuid()) @db.VarChar(255)
+  nome_ponto    String   @db.VarChar(255)
+  latitude      Decimal  @db.Decimal(10, 8)
+  longitude     Decimal  @db.Decimal(11, 8)
+  altitude      Decimal? @db.Decimal(8, 2)
+  descricao     String?  @db.Text
+  status        Boolean  @default(true)
+  id_fazenda    String   @db.VarChar(255)
+  created_by    String?  @db.VarChar(255)
+  created_at    DateTime @default(now()) @db.DateTime(3)
+  updated_by    String?  @db.VarChar(255)
+  updated_at    DateTime @updatedAt @db.DateTime(3)
+
+  // Relações
+  fazenda              fazenda                @relation(fields: [id_fazenda], references: [id_fazenda], onDelete: Cascade)
+  clima_atual          climaatual[]
+  previsoes            previsaoclimatica[]
+  alertas_config       alerta_config[]        // regras de alerta associadas a este ponto (opcional)
+  alertas_disparados   alerta_disparado[]
+
+  @@index([id_fazenda])
+  @@map("pontos_monitoramento")
+}
+
+model climaatual {
+  id_clima           String   @id @default(uuid()) @db.VarChar(255)
+  temperatura        Decimal  @db.Decimal(5, 2)
+  humidade           Decimal  @db.Decimal(5, 2)
+  velocidade_vento   Decimal  @db.Decimal(5, 2)
+  pressao            Decimal? @db.Decimal(7, 2)
+  sensacao_termica   Decimal? @db.Decimal(5, 2)
+  condicao_climatica String   @db.VarChar(255)
+  indice_uv          Decimal? @db.Decimal(3, 1)
+  precipitacao       Decimal? @db.Decimal(6, 2)
+  data_hora          DateTime @default(now()) @db.DateTime(3)
+  id_ponto           String   @db.VarChar(255)
+  created_at         DateTime @default(now()) @db.DateTime(3)
+
+  // Relações
+  pontomonitoramento pontomonitoramento @relation(fields: [id_ponto], references: [id_ponto], onDelete: Cascade)
+
+  // Impede dois registos para o mesmo ponto no mesmo segundo (prático)
+  @@unique([id_ponto, data_hora])
+  @@index([data_hora])
+  @@index([id_ponto])
+  @@map("clima_atual")
+}
+
+model previsaoclimatica {
+  id_previsao         String   @id @default(uuid()) @db.VarChar(255)
+  data_previsao       DateTime @db.Date
+  temperatura_min     Decimal  @db.Decimal(5, 2)
+  temperatura_max     Decimal  @db.Decimal(5, 2)
+  probabilidade_chuva Int?     // 0-100
+  velocidade_vento    Decimal? @db.Decimal(5, 2)
+  humidade_prevista   Decimal? @db.Decimal(5, 2)
+  condicao            String?  @db.VarChar(255)
+  id_ponto            String   @db.VarChar(255)
+  created_at          DateTime @default(now()) @db.DateTime(3)
+  updated_at          DateTime @updatedAt @db.DateTime(3)
+
+  // Relações
+  pontomonitoramento pontomonitoramento @relation(fields: [id_ponto], references: [id_ponto], onDelete: Cascade)
+
+  // Impede duas previsões para o mesmo ponto e mesma data
+  @@unique([id_ponto, data_previsao])
+  @@index([data_previsao])
+  @@map("previsoes_climaticas")
+}
+
+// Tabela de REGRAS de alerta configuradas pelo utilizador
+model alerta_config {
+  id_config          String      @id @default(uuid()) @db.VarChar(255)
+  nome               String      @db.VarChar(255)
+  descricao          String?     @db.Text
+  // Condições (todas opcionais)
+  min_temp           Float?      // °C
+  max_temp           Float?      // °C
+  chuva_prob_min     Int?        // % (0-100)
+  vento_max          Float?      // m/s
+  // Associação: pode ser a uma fazenda inteira ou a um ponto específico
+  id_fazenda         String?     @db.VarChar(255)
+  id_ponto           String?     @db.VarChar(255)
+  ativo              Boolean     @default(true)
+  id_usuario         String      @db.VarChar(255)
+  created_at         DateTime    @default(now()) @db.DateTime(3)
+  updated_at         DateTime    @updatedAt @db.DateTime(3)
+
+  // Relações
+  fazenda            fazenda?           @relation(fields: [id_fazenda], references: [id_fazenda], onDelete: Cascade)
+  ponto              pontomonitoramento? @relation(fields: [id_ponto], references: [id_ponto], onDelete: Cascade)
+  usuario            usuario            @relation(fields: [id_usuario], references: [id_usuario], onDelete: Cascade)
+  alertas_disparados alerta_disparado[]
+
+  // Garante que pelo menos um dos dois (fazenda ou ponto) está preenchido
+  @@unique([id_fazenda, id_ponto]) // não obrigatório, mas ajuda
+  @@index([id_usuario])
+  @@map("alertas_configuracoes")
+}
+
+// Tabela de ALERTAS DISPARADOS (eventos gerados quando uma regra é violada)
+model alerta_disparado {
+  id_alerta      String      @id @default(uuid()) @db.VarChar(255)
+  tipo_alerta    String      @db.VarChar(50)   // ex: "TEMPERATURA", "VENTO", "CHUVA"
+  mensagem       String      @db.Text
+  nivel_risco    NivelRisco
+  status         StatusAlerta @default(ATIVO)
+  data_emissao   DateTime    @default(now()) @db.DateTime(3)
+  data_leitura   DateTime?   @db.DateTime(3)   // quando o utilizador leu/visualizou
+  id_fazenda     String      @db.VarChar(255)
+  id_ponto       String?     @db.VarChar(255)  // pode ser nulo se alerta for da fazenda inteira
+  id_regra       String?     @db.VarChar(255)  // referência à regra que o gerou (opcional)
+  id_usuario     String      @db.VarChar(255)
+  created_at     DateTime    @default(now()) @db.DateTime(3)
+
+  // Relações
+  fazenda        fazenda             @relation(fields: [id_fazenda], references: [id_fazenda], onDelete: Cascade)
+  ponto          pontomonitoramento? @relation(fields: [id_ponto], references: [id_ponto], onDelete: SetNull)
+  regra          alerta_config?      @relation(fields: [id_regra], references: [id_config], onDelete: SetNull)
+  usuario        usuario             @relation(fields: [id_usuario], references: [id_usuario], onDelete: Cascade)
+
+  @@index([id_fazenda, status])
+  @@index([data_emissao])
+  @@map("alertas_disparados")
+}
+
+model relatorioclimatico {
+  id_relatorio       String   @id @default(uuid()) @db.VarChar(255)
+  periodo_inicio     DateTime @db.Date
+  periodo_fim        DateTime @db.Date
+  media_temperatura  Decimal? @db.Decimal(5, 2)
+  total_chuva        Decimal? @db.Decimal(8, 2)
+  media_humidade     Decimal? @db.Decimal(5, 2)
+  temperatura_maxima Decimal? @db.Decimal(5, 2)
+  temperatura_minima Decimal? @db.Decimal(5, 2)
+  observacoes        String?  @db.Text
+  id_fazenda         String   @db.VarChar(255)
+  created_by         String?  @db.VarChar(255)
+  created_at         DateTime @default(now()) @db.DateTime(3)
+  updated_by         String?  @db.VarChar(255)
+  updated_at         DateTime @updatedAt @db.DateTime(3)
+
+  // Relações
+  fazenda fazenda @relation(fields: [id_fazenda], references: [id_fazenda], onDelete: Cascade)
+
+  @@unique([id_fazenda, periodo_inicio, periodo_fim])
+  @@index([periodo_inicio, periodo_fim])
+  @@map("relatorios_climaticos")
+}
